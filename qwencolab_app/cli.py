@@ -2938,6 +2938,9 @@ def main(argv: Optional[list[str]] = None) -> int:
             "  [bold]./qwencolab test-alert[/bold]   试听抢卡成功提示音 + 中文语音播报 + macOS 系统通知\n"
             "  [bold]./qwencolab stop[/bold]         一键停止所有账号下运行中的 Modal / Colab / Kaggle GPU 会话\n"
             "  [bold]./qwencolab codex[/bold]        打印 Codex CLI 接入配置片段\n"
+            "  [bold]./qwencolab web[/bold]          启动 Web 控制台（多任务并行部署 + 标准 API 网关）\n"
+            "  [bold]./qwencolab web --demo[/bold]   演示模式预览 Web 控制台（假 GPU，不计费）\n"
+            "  [bold]./qwencolab web-cloud deploy[/bold] 把控制台部署到 Modal 云端（任何设备打开网址即用）\n"
         )
         return 0
     if sub in ("test-alert", "alert-test"):
@@ -2973,6 +2976,14 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0
     if sub == "stop":
         return cmd_stop_all()
+    if sub in ("web-cloud", "cloud"):
+        from qwencolab_app.cloud_deploy import main as cloud_main
+
+        return cloud_main(args[1:])
+    if sub == "web":
+        from qwencolab_app.web_console import main as web_main
+
+        return web_main(args[1:])
     if sub == "codex":
         port = int(args[1]) if len(args) > 1 and args[1].isdigit() else DEFAULT_LOCAL_PORT
         console.print(build_codex_profile_snippet(port, DEFAULT_MODEL_ALIAS, DEFAULT_API_KEY))

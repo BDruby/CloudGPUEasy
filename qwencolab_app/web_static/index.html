@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CloudGPUEasy · 云端算力控制台</title>
+<style>
+  :root{
+    --bg:#0b0f17; --panel:#121a29; --panel2:#0f1624; --line:#22304a;
+    --text:#e8eef8; --muted:#8fa3bf; --accent:#4da3ff; --green:#2fd68a;
+    --amber:#ffb454; --red:#ff6b6b; --violet:#b78bff; --radius:14px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1100px 500px at 80% -10%,#16305c 0,var(--bg) 55%);
+       color:var(--text);font:14px/1.55 -apple-system,"PingFang SC","Microsoft YaHei",Segoe UI,sans-serif}
+  header{display:flex;align-items:center;gap:14px;padding:18px 26px 6px;flex-wrap:wrap}
+  header h1{font-size:21px;margin:0;letter-spacing:.3px}
+  header h1 span{color:var(--accent)}
+  .sub{color:var(--muted);font-size:12.5px}
+  .stats{margin-left:auto;display:flex;gap:10px;flex-wrap:wrap}
+  .stat{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 14px;text-align:center}
+  .stat b{display:block;font-size:16px}
+  .stat i{font-style:normal;color:var(--muted);font-size:11px}
+  main{display:grid;grid-template-columns:340px 1fr;gap:18px;padding:16px 26px 40px;align-items:start}
+  @media(max-width:900px){main{grid-template-columns:1fr}}
+  .card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);
+        border-radius:var(--radius);padding:16px}
+  .card h2{margin:0 0 4px;font-size:15px}
+  .hint{color:var(--muted);font-size:12px;margin:0 0 12px}
+  label{display:block;color:var(--muted);font-size:12px;margin:12px 0 5px}
+  select,input{width:100%;background:#0a1120;color:var(--text);border:1px solid var(--line);
+               border-radius:9px;padding:9px 10px;font-size:13.5px;outline:none}
+  select:focus,input:focus{border-color:var(--accent)}
+  .seg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .seg button{background:#0a1120;color:var(--muted);border:1px solid var(--line);border-radius:10px;
+              padding:9px 4px;cursor:pointer;font-size:13px}
+  .seg button.on{color:#fff;border-color:var(--accent);background:#12325f}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .btn{background:#1a2a45;color:var(--text);border:1px solid var(--line);border-radius:9px;
+       padding:7px 13px;cursor:pointer;font-size:13px}
+  .btn:hover{border-color:var(--accent)}
+  .btn.primary{background:linear-gradient(90deg,#2563eb,#0ea5e9);border:none;color:#fff;font-weight:600;
+               width:100%;padding:12px;margin-top:16px;font-size:14.5px}
+  .btn.danger{color:var(--red)} .btn.small{padding:5px 10px;font-size:12.5px}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  #accounts{margin-top:14px;font-size:12.5px;color:var(--muted)}
+  #accounts b{color:var(--text)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:16px}
+  .dep h3{margin:0;font-size:15.5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .pill{font-size:11px;padding:2px 9px;border-radius:99px;border:1px solid var(--line);color:var(--muted)}
+  .pill.ready{color:#06281a;background:var(--green);border:none;font-weight:700}
+  .pill.booting,.pill.starting_app,.pill.queued,.pill.stopping{color:#3a2703;background:var(--amber);border:none;font-weight:700}
+  .pill.error{color:#fff;background:var(--red);border:none;font-weight:700}
+  .pill.idle,.pill.detached{color:var(--violet);border-color:var(--violet)}
+  .meta{color:var(--muted);font-size:12.5px;margin:8px 0}
+  .meta b{color:var(--text);font-weight:600}
+  .bar{height:6px;background:#0a1120;border-radius:99px;overflow:hidden;margin:6px 0 2px}
+  .bar i{display:block;height:100%;background:linear-gradient(90deg,#2563eb,#2fd68a)}
+  .api{background:#081020;border:1px solid #1d3a66;border-radius:11px;padding:11px 12px;margin:12px 0}
+  .api .t{color:var(--green);font-weight:700;font-size:12.5px;margin-bottom:7px}
+  .kv{display:flex;align-items:center;gap:8px;margin:5px 0;font-size:12.5px}
+  .kv span{color:var(--muted);width:74px;flex:none}
+  .kv code{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#0d1830;
+           padding:4px 8px;border-radius:6px;font-size:12px}
+  .kv button{flex:none;background:#16305c;color:#cfe6ff;border:none;border-radius:6px;padding:4px 10px;cursor:pointer}
+  details{margin-top:8px} summary{cursor:pointer;color:var(--accent);font-size:12.5px}
+  pre{background:#060c18;border:1px solid var(--line);border-radius:9px;padding:10px;overflow:auto;
+      font-size:11.5px;line-height:1.5;white-space:pre-wrap;word-break:break-all}
+  .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .err{color:var(--red);font-size:12.5px;white-space:pre-wrap}
+  .empty{color:var(--muted);text-align:center;padding:56px 20px;border:1px dashed var(--line);border-radius:var(--radius)}
+  #drawer{position:fixed;right:0;top:0;bottom:0;width:min(560px,94vw);background:#0d1524;border-left:1px solid var(--line);
+          transform:translateX(105%);transition:transform .25s;display:flex;flex-direction:column;z-index:20}
+  #drawer.open{transform:none}
+  #drawer header{padding:16px 18px 8px}
+  #logs{flex:1;overflow:auto;margin:0 18px 18px;font-size:12px}
+  #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(80px);background:#16305c;color:#fff;
+         padding:11px 20px;border-radius:11px;transition:transform .25s;z-index:30;max-width:90vw}
+  #toast.show{transform:translateX(-50%)}
+  .spin{display:inline-block;width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--amber);
+        border-radius:50%;animation:sp 1s linear infinite;vertical-align:-2px}
+  @keyframes sp{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>☁️ Cloud<span>GPU</span>Easy</h1>
+    <div class="sub">多任务并行部署云端模型 · 每个 LLM 部署自带标准 OpenAI API + 独立 Key</div>
+  </div>
+  <div class="stats">
+    <div class="stat"><b id="st-total">0</b><i>部署总数</i></div>
+    <div class="stat"><b id="st-ready">0</b><i>已就绪</i></div>
+    <div class="stat"><b id="st-running">0</b><i>启动中</i></div>
+    <div class="stat"><b id="st-cost">$0</b><i>Modal 预估花费</i></div>
+  </div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>＋ 新建部署</h2>
+    <p class="hint">一次点击 = 一台独立云端 GPU。可以连续创建多个，它们并行启动、互不阻塞。</p>
+    <label>平台</label>
+    <select id="f-provider"></select>
+    <p class="hint" id="provider-note"></p>
+    <div id="account-wrap">
+      <label id="account-label">账号</label>
+      <select id="f-account"></select>
+    </div>
+    <label>显卡</label>
+    <select id="f-gpu"></select>
+    <label>应用</label>
+    <div class="seg" id="f-app">
+      <button data-app="llm" class="on">LLM API</button>
+      <button data-app="comfyui">ComfyUI</button>
+      <button data-app="voxcpm">VoxCPM2</button>
+    </div>
+    <label>模型预设</label>
+    <select id="f-preset"></select>
+    <p class="hint" id="preset-note"></p>
+    <div class="row2">
+      <div><label>部署名称（可选）</label><input id="f-name" placeholder="如：主力代码模型"></div>
+      <div><label>最长存活（小时）</label><input id="f-hours" type="number" value="4" min="1" max="24"></div>
+    </div>
+    <div id="llm-opts" class="row2">
+      <div><label>上下文长度</label>
+        <select id="f-ctx"><option>32768</option><option>65536</option>
+        <option selected>131072</option><option>262144</option></select></div>
+      <div><label>思考模式</label>
+        <select id="f-speed"><option value="fast">极速直出</option>
+        <option value="balanced" selected>适度思考</option><option value="deep">深度思考</option></select></div>
+    </div>
+    <button class="btn primary" id="btn-create">🚀 开始部署（可连续多开）</button>
+    <div id="accounts">账号状态加载中…</div>
+  </section>
+
+  <section>
+    <div class="grid" id="deps"></div>
+    <div class="empty" id="empty">还没有部署。左侧选好平台 / 显卡 / 模型，点「开始部署」。<br>
+      LLM 就绪后，卡片上会直接给出可复制的 <b>Base URL + API Key + Model</b>，Codex / OpenAI SDK 填上就能用。</div>
+  </section>
+</main>
+
+<aside id="drawer">
+  <header><h2 style="margin:0;font-size:15px" id="drawer-title">部署日志</h2>
+    <button class="btn small" style="margin-left:auto" onclick="closeLogs()">关闭</button></header>
+  <pre id="logs"></pre>
+</aside>
+<div id="toast"></div>
+
+<script>
+const token = new URLSearchParams(location.search).get('token') || sessionStorage.getItem('cge-token') || '';
+if (token) sessionStorage.setItem('cge-token', token);
+const headers = () => token ? {'X-CGE-Token': token, 'Content-Type':'application/json'} : {'Content-Type':'application/json'};
+let catalog = null, accounts = null, deployments = [], app = 'llm', logDepId = null;
+const snippetCache = {};
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(msg){ const t=$('toast'); t.textContent=msg; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'),3400); }
+async function api(path, opts={}){
+  const r = await fetch(path, {headers: headers(), ...opts});
+  const data = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(data.error || ('HTTP '+r.status));
+  return data;
+}
+async function copyText(text, what){
+  try{ await navigator.clipboard.writeText(text); toast('已复制 '+(what||'')); }
+  catch(e){ prompt('复制下面的内容：', text); }
+}
+
+function currentProvider(){ return catalog.providers.find(p=>p.key===$('f-provider').value); }
+function presetList(){
+  if(app==='llm') return catalog.llm_models;
+  if(app==='comfyui') return catalog.comfy_models;
+  return catalog.vox_models;
+}
+function refreshForm(){
+  const p = currentProvider(); if(!p) return;
+  $('provider-note').textContent = p.note + '。' + p.parallel + '。';
+  $('f-gpu').innerHTML = p.gpus.map(g=>
+    `<option value="${g.key}">${esc(g.label)}${g.price_usd_hr?` · $${g.price_usd_hr}/h`:''}</option>`).join('');
+  const needAccount = p.needs_account;
+  $('account-wrap').style.display = needAccount ? '' : 'none';
+  if(needAccount && accounts){
+    const list = p.key==='kaggle' ? (accounts.kaggle||[]).map(a=>a.username)
+                                  : (accounts.colab||[]).map(a=>a.email);
+    $('account-label').textContent = p.key==='kaggle' ? 'Kaggle 账号' : 'Google Colab 账号';
+    $('f-account').innerHTML = list.length
+      ? list.map(a=>`<option>${esc(a)}</option>`).join('')
+      : `<option value="">（未添加账号，请先在终端 ./qwencolab add${p.key==='kaggle'?'-kaggle':''}）</option>`;
+  }
+  refreshPresets();
+}
+function refreshPresets(){
+  const list = presetList();
+  const gpu = currentProvider()?.gpus.find(g=>g.key===$('f-gpu').value);
+  $('f-preset').innerHTML = list.map(m=>
+    `<option value="${m.key}">${esc(m.badge?m.badge+' · ':'')}${esc(m.name)}（${m.size_gb} GB）</option>`).join('');
+  if(app==='llm' && gpu?.recommended_model) $('f-preset').value = gpu.recommended_model;
+  $('llm-opts').style.display = app==='llm' ? '' : 'none';
+  presetNote();
+}
+function presetNote(){
+  const m = presetList().find(x=>x.key===$('f-preset').value);
+  $('preset-note').textContent = m ? (m.notes||'') : '';
+}
+
+const STATUS = {queued:'排队中',booting:'启动底座',starting_app:'启动应用',ready:'● 已就绪',
+  idle:'空闲待命',stopping:'释放中',stopped:'已关机',error:'失败',detached:'待重连'};
+function fmtElapsed(s){ if(!s) return '—'; const h=Math.floor(s/3600),m=Math.floor(s%3600/60),ss=s%60;
+  return (h?h+'h ':'')+(m?m+'m ':'')+ss+'s'; }
+function snippets(d){
+  const base=d.gateway_base_url, key=d.api_key, model=d.model_alias;
+  return {
+curl:`curl ${base}/chat/completions \\
+  -H "Authorization: Bearer ${key}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"${model}","messages":[{"role":"user","content":"你好"}]}'`,
+python:`from openai import OpenAI
+client = OpenAI(base_url="${base}", api_key="${key}")
+resp = client.chat.completions.create(
+    model="${model}",
+    messages=[{"role": "user", "content": "你好"}],
+)
+print(resp.choices[0].message.content)`,
+codex:`# ~/.codex/config.toml 追加后:  codex --profile cloudgpu
+[model_providers.cloudgpu]
+name = "CloudGPUEasy"
+base_url = "${base}"
+wire_api = "responses"
+env_key = "CLOUDGPU_API_KEY"
+
+[profiles.cloudgpu]
+model = "${model}"
+model_provider = "cloudgpu"
+model_context_window = ${d.ctx_size}
+
+# 终端里执行:
+export CLOUDGPU_API_KEY="${key}"`};
+}
+function depCard(d){
+  const running = ['queued','booting','starting_app','stopping'].includes(d.status);
+  const gpu = (d.hub_status?.gpus||[])[0];
+  const vramPct = gpu ? Math.round(gpu.used_mb/gpu.total_mb*100) : 0;
+  const apiBox = (d.app==='llm' && d.status==='ready') ? `
+    <div class="api"><div class="t">✓ 标准 OpenAI API 已就绪 — 复制三件套即可接入任何客户端</div>
+      <div class="kv"><span>Base URL</span><code>${esc(d.gateway_base_url)}</code>
+        <button onclick="copyText('${esc(d.gateway_base_url)}','Base URL')">复制</button></div>
+      <div class="kv"><span>API Key</span><code>${esc(d.api_key.slice(0,14))}••••••••</code>
+        <button onclick="copyText('${esc(d.api_key)}','API Key')">复制</button></div>
+      <div class="kv"><span>Model</span><code>${esc(d.model_alias)}</code>
+        <button onclick="copyText('${esc(d.model_alias)}','Model')">复制</button></div>
+      <details><summary>接入代码：curl / Python / Codex CLI</summary>
+        ${Object.entries(snippets(d)).map(([k,v])=>{ snippetCache[d.id+':'+k]=v; return `
+          <label>${k}</label><pre>${esc(v)}</pre>
+          <button class="btn small" onclick="copyText(snippetCache['${d.id}:${k}'],'${k} 代码')">复制 ${k}</button>`;}).join('')}
+      </details></div>` : '';
+  const appLink = (d.app!=='llm' && d.status==='ready' && d.app_url)
+    ? `<div class="api"><div class="t">✓ ${d.app==='comfyui'?'ComfyUI':'VoxCPM2'} 已就绪</div>
+       <a class="btn" href="${esc(d.app_url)}" target="_blank" rel="noopener">在新标签打开 WebUI ↗</a></div>` : '';
+  return `<article class="card dep">
+    <h3>${esc(d.name)} <span class="pill ${d.status}">${running?'<span class="spin"></span> ':''}${STATUS[d.status]||d.status}</span></h3>
+    <div class="meta">
+      <b>${esc(d.provider)}</b>${d.account?' · '+esc(d.account):''} · ${esc(d.gpu_label||d.gpu_key)}<br>
+      应用 <b>${esc(d.app)}</b> · ${esc(d.preset_name)}<br>
+      ${esc(d.phase_message||'')}
+      ${d.started_at?`<br>已运行 <b>${fmtElapsed(d.elapsed_sec)}</b>${d.price_usd_hr?` · $${d.price_usd_hr}/h · 预估 <b>$${d.est_cost_usd}</b>`:''}`:''}
+      ${gpu?`<br>显存 ${(gpu.used_mb/1024).toFixed(1)} / ${(gpu.total_mb/1024).toFixed(0)} GB
+             <div class="bar"><i style="width:${vramPct}%"></i></div>`:''}
+      ${d.hub_status?.disk_free_gb?`磁盘剩余 ${Number(d.hub_status.disk_free_gb).toFixed(0)} GB`:''}
+    </div>
+    ${d.error?`<div class="err">${esc(d.error)}</div>`:''}
+    ${apiBox}${appLink}
+    <div class="actions">
+      <button class="btn small" onclick="openLogs('${d.id}','${esc(d.name)}')">日志</button>
+      ${d.app==='llm'&&d.status==='ready'?`<button class="btn small" onclick="testDep('${d.id}')">测试 API</button>`:''}
+      ${d.dashboard_url?`<a class="btn small" href="${esc(d.dashboard_url)}" target="_blank" rel="noopener">平台后台 ↗</a>`:''}
+      ${['ready','idle'].includes(d.status)?`
+        <select id="sw-${d.id}" style="width:auto;padding:5px">
+          <option value="llm">切到 LLM</option><option value="comfyui">切到 ComfyUI</option>
+          <option value="voxcpm">切到 VoxCPM2</option></select>
+        <button class="btn small" onclick="switchApp('${d.id}')">热切换</button>
+        <button class="btn small" onclick="act('${d.id}','stop-app','应用已停止，底座保留')">停应用</button>`:''}
+      ${!['stopped','error'].includes(d.status)
+        ? `<button class="btn small danger" onclick="confirmStop('${d.id}','${esc(d.name)}')">关机释放 GPU</button>`
+        : `<button class="btn small" onclick="act('${d.id}','delete','记录已删除')">删除记录</button>`}
+    </div></article>`;
+}
+function render(){
+  $('deps').innerHTML = deployments.map(depCard).join('');
+  $('empty').style.display = deployments.length ? 'none' : '';
+  $('st-total').textContent = deployments.length;
+  $('st-ready').textContent = deployments.filter(d=>d.status==='ready').length;
+  $('st-running').textContent = deployments.filter(d=>['queued','booting','starting_app'].includes(d.status)).length;
+  $('st-cost').textContent = '$' + deployments.reduce((s,d)=>s+(d.est_cost_usd||0),0).toFixed(2);
+}
+async function refresh(){
+  try{
+    const data = await api('/api/deployments');
+    deployments = data.deployments; render();
+    if(logDepId) loadLogs();
+  }catch(e){ /* keep last view */ }
+}
+async function act(id, action, okMsg){
+  try{ await api(`/api/deployments/${id}/${action}`, {method:'POST', body:'{}'});
+       toast(okMsg); refresh(); }
+  catch(e){ toast('失败：'+e.message); }
+}
+function confirmStop(id, name){
+  if(confirm(`确认关闭部署「${name}」并释放云端 GPU？计费/额度消耗将立即停止。`))
+    act(id,'stop','正在释放 GPU…');
+}
+async function switchApp(id){
+  const target = $('sw-'+id).value;
+  try{ await api(`/api/deployments/${id}/switch`, {method:'POST',
+        body: JSON.stringify({app: target, preset_key: ''})});
+       toast('正在底座内热切换应用…'); refresh(); }
+  catch(e){ toast('切换失败：'+e.message); }
+}
+async function testDep(id){
+  toast('正在经网关测试 /v1/chat/completions…');
+  try{ const r = await api(`/api/deployments/${id}/test`, {method:'POST', body:'{}'});
+       toast((r.ok?'✓ ':'✗ ')+r.detail); }
+  catch(e){ toast('测试失败：'+e.message); }
+}
+function openLogs(id, name){ logDepId=id; $('drawer-title').textContent='日志 · '+name;
+  $('drawer').classList.add('open'); loadLogs(); }
+function closeLogs(){ logDepId=null; $('drawer').classList.remove('open'); }
+async function loadLogs(){
+  if(!logDepId) return;
+  try{ const r = await api(`/api/deployments/${logDepId}/logs?lines=250`);
+       const el=$('logs'); const atBottom = el.scrollTop+el.clientHeight >= el.scrollHeight-40;
+       el.textContent = r.logs.join('\n') || '（暂无日志）';
+       if(atBottom) el.scrollTop = el.scrollHeight; }catch(e){}
+}
+
+$('f-provider').addEventListener('change', refreshForm);
+$('f-gpu').addEventListener('change', refreshPresets);
+$('f-preset').addEventListener('change', presetNote);
+document.querySelectorAll('#f-app button').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('#f-app button').forEach(x=>x.classList.remove('on'));
+  b.classList.add('on'); app=b.dataset.app; refreshPresets();
+}));
+$('btn-create').addEventListener('click', async ()=>{
+  const p = currentProvider();
+  const spec = {provider:p.key, app, gpu_key:$('f-gpu').value, preset_key:$('f-preset').value,
+    account: p.needs_account ? $('f-account').value : '',
+    name:$('f-name').value.trim(), max_hours:Number($('f-hours').value||4),
+    ctx_size:Number($('f-ctx').value), speed_mode:$('f-speed').value};
+  try{
+    const d = await api('/api/deployments', {method:'POST', body: JSON.stringify(spec)});
+    toast(`部署「${d.name}」已开始启动，可继续创建下一个并行部署`);
+    $('f-name').value=''; refresh();
+  }catch(e){ toast('创建失败：'+e.message); }
+});
+
+(async function init(){
+  catalog = await api('/api/catalog');
+  $('f-provider').innerHTML = catalog.providers.map(p=>`<option value="${p.key}">${esc(p.label)}</option>`).join('');
+  accounts = await api('/api/accounts').catch(()=>null);
+  if(accounts){
+    const m = accounts.modal||{};
+    $('accounts').innerHTML =
+      `<b>账号状态</b><br>Modal：${m.authenticated?('✓ 已授权（'+esc(m.active_profile||'default')+'）')
+        :(m.installed?'未登录，终端运行 ./qwencolab add-modal':'未安装 modal SDK')}<br>`+
+      `Kaggle：${(accounts.kaggle||[]).length} 个账号 · Colab：${(accounts.colab||[]).length} 个账号`;
+  }
+  refreshForm(); refresh();
+  setInterval(refresh, 2500);
+})();
+</script>
+</body>
+</html>

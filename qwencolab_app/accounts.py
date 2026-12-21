@@ -27,6 +27,9 @@ from google.auth.transport.requests import AuthorizedSession, Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 
+from qwencolab_app._util import ensure_private_dir as _ensure_private_dir
+from qwencolab_app._util import write_private_json as _write_private_json
+
 
 APP_CONFIG_DIR = Path.home() / ".config" / "qwencolab"
 ACCOUNTS_INDEX_PATH = APP_CONFIG_DIR / "accounts.json"
@@ -52,27 +55,6 @@ class AccountLiveStatus:
     eligible_gpus: Tuple[str, ...] = ()
     ineligible_gpus: Tuple[str, ...] = ()
     error: str = ""
-
-
-def _ensure_private_dir(path: Path) -> None:
-    path.mkdir(parents=True, exist_ok=True)
-    try:
-        os.chmod(path, 0o700)
-    except OSError:
-        pass
-
-
-def _write_private_json(path: Path, payload: dict) -> None:
-    _ensure_private_dir(path.parent)
-    tmp_path = path.with_suffix(path.suffix + ".tmp")
-    fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2, ensure_ascii=False)
-    os.replace(tmp_path, path)
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
 
 
 def _safe_account_slug(email: str) -> str:

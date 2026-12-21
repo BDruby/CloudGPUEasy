@@ -35,30 +35,27 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from qwencolab_app.accounts import _write_private_json, get_account_sessions_path
-from qwencolab_app.colab_runner import (
-    ColabAllocError,
-    build_colab_env,
-    colab_base_cmd,
-    ensure_colab_session,
-    ensure_ed25519_ssh_key,
-    run_colab_cmd,
-    stop_colab_session,
-)
-from qwencolab_app.comfyui_backend import (
-    COMFY_DEFAULT_LOCAL_PORT,
-    COMFY_REMOTE_PORT,
-    ImageModelPreset,
-    build_ready_t2i_workflow,
-)
-from qwencolab_app.kaggle_backend import (
-    CLOUDFLARED_URL,
-    build_authenticated_kaggle_api,
-    get_kaggle_account_dir,
-)
+from qwencolab_app._util import ensure_private_dir, write_private_json as _write_private_json
 from qwencolab_app.local_proxy import LocalCodexProxy
 from qwencolab_app.models import DEFAULT_API_KEY, DEFAULT_LOCAL_PORT, DEFAULT_MODEL_ALIAS, DEFAULT_REMOTE_PORT
-from qwencolab_app.voxcpm_backend import VOXCPM_DEFAULT_LOCAL_PORT, VOXCPM_REMOTE_PORT, VOXCPM_REPO_URL
+
+# Provider-specific constants inlined (values mirrored from comfyui_backend /
+# voxcpm_backend) so this module stays importable in a Modal-only cloud
+# container without keyring / colab-cli / kaggle installed. Provider SDKs are
+# imported lazily inside the boot functions that need them.
+COMFY_DEFAULT_LOCAL_PORT = 8188
+COMFY_REMOTE_PORT = 18188
+VOXCPM_DEFAULT_LOCAL_PORT = 8808
+VOXCPM_REMOTE_PORT = 18808
+VOXCPM_REPO_URL = "https://github.com/BDruby/VoxCPM.git"
+CLOUDFLARED_URL = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
+
+
+def get_kaggle_account_dir(username: str) -> Path:
+    slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", username.strip().lower())
+    d = Path.home() / ".config" / "qwencolab" / "kaggle_accounts" / slug
+    ensure_private_dir(d)
+    return d
 
 
 HUB_COLAB_SESSION = "qwencolab-hub"
@@ -1548,6 +1545,8 @@ def _push_or_resume_kaggle_hub(
     on_line: Optional[Callable[[str], None]] = None,
 ) -> Tuple[Any, str, str, float, bool]:
     """Return (api, kernel_ref, control_token, pushed_at, resumed_existing)."""
+    from qwencolab_app.kaggle_backend import build_authenticated_kaggle_api
+
     api = build_authenticated_kaggle_api(username)
     kernel_ref = f"{username}/{HUB_KAGGLE_SLUG}"
 
@@ -2012,6 +2011,8 @@ def boot_colab_hub(
     on_line: Optional[Callable[[str], None]] = None,
 ) -> str:
     """Allocate/reuse Colab GPU Hub session, launch detached daemon, and return control_token."""
+    from qwencolab_app.colab_runner import ensure_colab_session, run_colab_cmd
+
     ensure_colab_session(
         email,
         HUB_COLAB_SESSION,
@@ -2071,6 +2072,8 @@ def boot_colab_hub(
 
 def probe_colab_hub_meta(email: str) -> Optional[dict]:
     """Check if Colab Hub daemon is already running and return its saved meta (including control_token)."""
+    from qwencolab_app.colab_runner import run_colab_cmd
+
     code = (
         "import json, urllib.request\n"
         "from pathlib import Path\n"
@@ -2137,6 +2140,8 @@ class ColabHubMultiTunnel:
         self.codex_proxy: Optional[LocalCodexProxy] = None
 
     def _build_ssh_cmd(self) -> List[str]:
+        from qwencolab_app.colab_runner import colab_base_cmd, ensure_ed25519_ssh_key
+
         key_path = ensure_ed25519_ssh_key()
         proxy_argv = colab_base_cmd(self.email) + [
             "ssh",
@@ -2184,6 +2189,8 @@ class ColabHubMultiTunnel:
                     pass
 
     def _loop(self) -> None:
+        from qwencolab_app.accounts import build_colab_env
+
         env = build_colab_env(self.email)
         while not self._stop_evt.is_set():
             cmd = self._build_ssh_cmd()
@@ -2251,7 +2258,7 @@ class ColabHubMultiTunnel:
             self._thread.join(timeout=2.0)
 
 
-def build_comfyui_start_config(preset: ImageModelPreset, hf_token: str = "") -> Dict[str, Any]:
+def build_comfyui_start_config(preset: Any, hf_token: str = "") -> Dict[str, Any]:
     cfg: Dict[str, Any] = {
         "preset_name": preset.name,
         "kind": preset.kind,
@@ -2273,5 +2280,7 @@ def build_comfyui_start_config(preset: ImageModelPreset, hf_token: str = "") -> 
         "hf_token": hf_token,
     }
     if preset.kind == "image":
+        from qwencolab_app.comfy_presets import build_ready_t2i_workflow
+
         cfg["ready_workflow"] = build_ready_t2i_workflow(preset, 2048, 2048)
     return cfg

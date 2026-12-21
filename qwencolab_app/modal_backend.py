@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from qwencolab_app.accounts import _write_private_json
+from qwencolab_app._util import write_private_json as _write_private_json
 from qwencolab_app.gpu_hub import (
     HUB_REMOTE_COMFY_PORT,
     HUB_REMOTE_CTRL_PORT,
@@ -451,6 +451,7 @@ def boot_modal_hub(
     idle_timeout_sec: int = 3600,
     create_timeout_sec: float = 90.0,
     on_line: Optional[Callable[[str], None]] = None,
+    save_active: bool = True,
 ) -> ModalHubSession:
     """Spin up a zero-queue Modal GPU Hub Sandbox with persistent Volume caching and TLS tunnels."""
     if not is_modal_installed():
@@ -609,7 +610,10 @@ def boot_modal_hub(
             started_at=time.time(),
             max_hours=max_hours,
         )
-        save_active_modal_hub_session(sess)
+        if save_active:
+            # Web console runs many sandboxes in parallel and tracks them in
+            # its own registry; only the CLI uses the single active-session file.
+            save_active_modal_hub_session(sess)
         if on_line:
             on_line(f"★ [modal] {gpu_prof.label} 底座已上线！随时 0 秒热切 LLM / 4K 生图 / Sulphur 3 视频 / VoxCPM2。")
         return sess
@@ -622,11 +626,12 @@ def boot_modal_hub(
         raise
 
 
-def terminate_modal_hub(sess: Optional[ModalHubSession]) -> Tuple[bool, str]:
+def terminate_modal_hub(sess: Optional[ModalHubSession], clear_active: bool = True) -> Tuple[bool, str]:
     """Terminate the Modal Sandbox immediately so per-second billing stops right away."""
     if not sess:
         return False, "no_session"
-    clear_active_modal_hub_session()
+    if clear_active:
+        clear_active_modal_hub_session()
     if not is_modal_installed() or not is_modal_authenticated():
         return False, "modal_not_ready"
     try:

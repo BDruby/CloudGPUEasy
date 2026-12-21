@@ -48,6 +48,21 @@ pip install modal
 
 > 首次在 Modal 启动会构建并缓存一次 **CUDA 12.8 (Ubuntu 24.04) + PyTorch** 运行镜像，后续重启秒开；模型权重自动缓存在 Modal 持久化 Volume（`qwencolab-hub-cache`）中，切回或重启免重下。退出控制台按 **`s`** 会立即终止沙盒停止按秒计费，且内置 **1 小时未用自动停机 + 最长存活上限 + 90 秒缺货超时保护**防止忘关或干等。
 
+## Web 控制台（多任务并行 + 标准 API）
+
+不想用终端向导时，用网页版：连续创建多个部署并行启动（Modal 可多开），
+每个 LLM 部署就绪后直接给出 **Base URL + 独立 API Key + Model**，
+Codex / OpenAI SDK 填上就能用（`/v1/chat/completions`、`/v1/responses`、流式）。
+
+```bash
+./qwencolab web-cloud deploy   # ★ 把控制台部署到 Modal 云端，任何设备打开网址即用
+./qwencolab web                # 本地版控制台 http://127.0.0.1:8765（Modal/Kaggle/Colab 全平台）
+./qwencolab web --demo         # 演示模式预览（假 GPU，不计费）
+```
+
+云端版只调度 Modal；Kaggle/Colab 凭证在本地，用本地版。详见
+[docs/WEB_CONSOLE.md](docs/WEB_CONSOLE.md)。
+
 ## 常用子命令
 
 ```bash
@@ -67,6 +82,8 @@ pip install modal
 ./qwencolab test-alert   # 试听算力就绪提示音 + 中文语音播报 + macOS 系统通知
 ./qwencolab stop         # 一键停止所有活跃的 Modal / Colab / Kaggle GPU 会话
 ./qwencolab codex        # 打印 Codex CLI 接入配置片段
+./qwencolab web          # Web 控制台（多任务并行部署 + 标准 OpenAI API 网关）
+./qwencolab web-cloud deploy  # 把控制台部署到 Modal 云端（网址即用）
 ```
 
 ## 接入 Codex CLI
