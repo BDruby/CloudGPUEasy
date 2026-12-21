@@ -2517,7 +2517,7 @@ def _select_modal_gpu_interactive() -> GpuProfile:
 def run_modal_hub_wizard() -> int:
     """#1 priority platform: zero-queue Modal GPU Hub with persistent Volume & native TLS tunnels."""
     if not is_modal_installed():
-        console.print("[bold red]✗ 本机未安装 modal SDK，请先运行: /Users/hongbaoshi/miniconda3/bin/pip install modal[/bold red]")
+        console.print("[bold red]✗ 本机未安装 modal SDK，请先运行: pip install modal[/bold red]")
         return 1
 
     if not is_modal_authenticated():
