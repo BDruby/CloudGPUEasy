@@ -123,9 +123,12 @@
       <div><label>最长存活（小时）</label><input id="f-hours" type="number" value="4" min="1" max="24"></div>
     </div>
     <div id="llm-opts" class="row2">
-      <div><label>上下文长度</label>
-        <select id="f-ctx"><option>32768</option><option>65536</option>
-        <option selected>131072</option><option>262144</option></select></div>
+      <div><label>上下文长度（可自定义）</label>
+        <input id="f-ctx" type="number" value="131072" min="4096" max="262144" step="4096" list="ctx-presets">
+        <datalist id="ctx-presets"><option value="8192"><option value="16384"><option value="32768">
+        <option value="49152"><option value="65536"><option value="98304"><option value="131072">
+        <option value="196608"><option value="262144"></datalist>
+        <p class="hint" style="margin:4px 0 0">A10 24GB 推荐 131072；调小更省显存更快，262144 需大显存卡</p></div>
       <div><label>思考模式</label>
         <select id="f-speed"><option value="fast">极速直出</option>
         <option value="balanced" selected>适度思考</option><option value="deep">深度思考</option></select></div>
