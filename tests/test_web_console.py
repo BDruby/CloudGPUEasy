@@ -10,7 +10,8 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 import tempfile
 
-from qwencolab_app.web_console import DeploymentManager, make_handler
+from qwencolab_app.models import get_model_preset
+from qwencolab_app.web_console import DeploymentManager, make_handler, recommended_ctx
 
 
 class WebConsoleDemoTest(unittest.TestCase):
@@ -118,6 +119,14 @@ class WebConsoleDemoTest(unittest.TestCase):
 
         status, _ = self.call("POST", f"/api/deployments/{dep['id']}/delete", {})
         self.assertEqual(status, 200)
+
+
+class RecommendedCtxTest(unittest.TestCase):
+    def test_auto_context_by_gpu_and_model(self):
+        self.assertEqual(recommended_ctx(24, get_model_preset("muse-glimmer-15-ac-iq4xs")), 131072)
+        self.assertEqual(recommended_ctx(24, get_model_preset("qwen4-sc117-iq4xs")), 65536)
+        self.assertEqual(recommended_ctx(32, get_model_preset("qwen4-sc117-q4km")), 131072)
+        self.assertEqual(recommended_ctx(16, get_model_preset("rvn-iq3m")), 16384)
 
 
 if __name__ == "__main__":

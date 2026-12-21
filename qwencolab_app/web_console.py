@@ -153,6 +153,40 @@ class Deployment:
         return d
 
 
+
+_CTX_STEPS = (8192, 16384, 32768, 49152, 65536, 98304, 131072, 196608, 262144)
+
+
+def model_ctx_profile(preset) -> Tuple[int, float]:
+    """(max_ctx, estimated KV-cache GB per 32K tokens at q8_0) for a preset."""
+    if getattr(preset, "is_muse_glimmer", False):
+        return 131072, 0.9
+    if getattr(preset, "is_qwen4", False):
+        return 131072, 1.1
+    return 65536, 2.2
+
+
+def recommended_ctx(gpu_vram_gb: float, preset) -> int:
+    """Pick a context length that fits VRAM left after weights + overhead.
+
+    Conservative heuristic: reserve 2 GB for runtime/fragmentation, then fit
+    as much q8_0 KV cache as the remaining VRAM allows, snapped down to a
+    standard step and capped at the model's sensible maximum. Users can
+    always override in the UI.
+    """
+    max_ctx, kv_per_32k = model_ctx_profile(preset)
+    headroom = gpu_vram_gb - preset.effective_vram_gb - 2.0
+    if headroom <= 0:
+        return 8192
+    fit = int(headroom / kv_per_32k * 32768)
+    fit = min(fit, max_ctx)
+    snapped = 8192
+    for step in _CTX_STEPS:
+        if step <= fit:
+            snapped = step
+    return snapped
+
+
 class DeploymentManager:
     """Owns all deployments, their worker threads and the on-disk registry."""
 
@@ -294,11 +328,22 @@ class DeploymentManager:
                 app=app,
                 preset_key=str(spec.get("preset_key") or ""),
                 speed_mode=str(spec.get("speed_mode") or "balanced"),
-                ctx_size=int(spec.get("ctx_size") or 131072),
+                ctx_size=int(spec.get("ctx_size") or 0),  # 0 = auto by GPU + model
                 max_hours=float(spec.get("max_hours") or 4.0),
                 api_key=_new_api_key(),
             )
             self._resolve_preset(dep)
+            if dep.app == "llm" and not dep.ctx_size:
+                vram = next((g[2] for g in _FALLBACK_MODAL_GPUS if g[0] == dep.gpu_key), 0)
+                if dep.provider == "kaggle":
+                    vram = 32
+                elif dep.provider == "colab":
+                    vram = {"L4": 24, "G4": 96, "A100": 40, "T4": 16}.get(dep.gpu_key, 24)
+                elif dep.provider == "demo":
+                    vram = 24
+                preset = get_model_preset(dep.preset_key)
+                dep.ctx_size = recommended_ctx(vram or 24, preset) if preset else 65536
+                dep.log(f"上下文已自动推荐：{dep.ctx_size}（{dep.gpu_label} + {dep.preset_name}）")
             if not dep.name:
                 dep.name = f"{provider}-{dep.app}-{dep.id[-4:]}"
             self._deps[dep.id] = dep
@@ -657,6 +702,8 @@ def build_catalog(demo: bool = False) -> Dict[str, Any]:
         ],
         "llm_models": [
             {"key": m.key, "name": m.name, "size_gb": round(m.total_download_gb, 1),
+             "effective_vram_gb": round(m.effective_vram_gb, 1),
+             "max_ctx": model_ctx_profile(m)[0], "kv_gb_per_32k": model_ctx_profile(m)[1],
              "min_vram_gb": m.min_vram_gb, "badge": m.badge, "notes": m.notes,
              "recommended_for": list(m.recommended_for)}
             for m in MODEL_PRESETS

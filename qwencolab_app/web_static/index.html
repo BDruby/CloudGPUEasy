@@ -128,7 +128,7 @@
         <datalist id="ctx-presets"><option value="8192"><option value="16384"><option value="32768">
         <option value="49152"><option value="65536"><option value="98304"><option value="131072">
         <option value="196608"><option value="262144"></datalist>
-        <p class="hint" style="margin:4px 0 0">A10 24GB 推荐 131072；调小更省显存更快，262144 需大显存卡</p></div>
+        <p class="hint" style="margin:4px 0 0" id="ctx-hint">按显卡显存 + 模型占用自动推荐，可手动改</p></div>
       <div><label>思考模式</label>
         <select id="f-speed"><option value="fast">极速直出</option>
         <option value="balanced" selected>适度思考</option><option value="deep">深度思考</option></select></div>
@@ -207,6 +207,20 @@ function refreshPresets(){
 function presetNote(){
   const m = presetList().find(x=>x.key===$('f-preset').value);
   $('preset-note').textContent = m ? (m.notes||'') : '';
+  autoCtx();
+}
+const CTX_STEPS=[8192,16384,32768,49152,65536,98304,131072,196608,262144];
+function autoCtx(){
+  if(app!=='llm') return;
+  const gpu=currentProvider()?.gpus.find(g=>g.key===$('f-gpu').value);
+  const m=catalog.llm_models.find(x=>x.key===$('f-preset').value);
+  if(!gpu||!m) return;
+  const headroom=gpu.vram_gb-(m.effective_vram_gb||m.size_gb)-2;
+  let fit=headroom<=0?8192:Math.min(Math.floor(headroom/(m.kv_gb_per_32k||1.1)*32768), m.max_ctx||131072);
+  let snapped=8192; for(const step of CTX_STEPS){ if(step<=fit) snapped=step; }
+  $('f-ctx').value=snapped;
+  $('ctx-hint').textContent=
+    `已自动推荐 ${snapped}（${gpu.label.split('(')[0].trim()} ${gpu.vram_gb}GB − 模型占用 ${m.effective_vram_gb}GB），可手动改`;
 }
 
 const STATUS = {queued:'排队中',booting:'启动底座',starting_app:'启动应用',ready:'● 已就绪',
