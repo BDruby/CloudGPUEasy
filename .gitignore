@@ -1,0 +1,32 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Secrets, tokens & local account state
+.env
+.env.*
+*.pem
+*.key
+kaggle.json
+access_token
+.modal.toml
+sessions.json
+active_*_session.json
+pending_hub_queue.json
+
+# OS & editor files
+.DS_Store
+*.log
+*.bak
+.vscode/
+.idea/
