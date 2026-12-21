@@ -229,6 +229,9 @@ function fmtElapsed(s){ if(!s) return '—'; const h=Math.floor(s/3600),m=Math.f
   return (h?h+'h ':'')+(m?m+'m ':'')+ss+'s'; }
 function snippets(d){
   const base=d.gateway_base_url, key=d.api_key, model=d.model_alias;
+  const ctx=d.ctx_size||131072;
+  const compact=Math.max(8192, Math.floor(ctx*0.82));
+  const toolLimit=Math.min(12000, Math.max(2048, Math.floor(ctx/8)));
   return {
 curl:`curl ${base}/chat/completions \\
   -H "Authorization: Bearer ${key}" \\
@@ -241,20 +244,23 @@ resp = client.chat.completions.create(
     messages=[{"role": "user", "content": "你好"}],
 )
 print(resp.choices[0].message.content)`,
-codex:`# ~/.codex/config.toml 追加后:  codex --profile cloudgpu
+codex:`# 1) 追加到 ~/.codex/config.toml
 [model_providers.cloudgpu]
 name = "CloudGPUEasy"
 base_url = "${base}"
 wire_api = "responses"
 env_key = "CLOUDGPU_API_KEY"
 
-[profiles.cloudgpu]
+# 2) 新建 ~/.codex/cloudgpu.config.toml（上下文按部署实际值，82% 自动压缩）
 model = "${model}"
 model_provider = "cloudgpu"
-model_context_window = ${d.ctx_size}
+model_context_window = ${ctx}
+model_auto_compact_token_limit = ${compact}
+tool_output_token_limit = ${toolLimit}
 
-# 终端里执行:
-export CLOUDGPU_API_KEY="${key}"`};
+# 3) 终端里执行:
+export CLOUDGPU_API_KEY="${key}"
+codex --profile cloudgpu`};
 }
 function depCard(d){
   const running = ['queued','booting','starting_app','stopping'].includes(d.status);
