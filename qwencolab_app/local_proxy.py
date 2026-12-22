@@ -138,6 +138,10 @@ def normalize_responses_payload(payload: dict, speed_mode: str = "balanced") -> 
         return payload
 
     out = dict(payload)
+    # OpenAI-hosted extras llama-server rejects (e.g. include:
+    # ["reasoning.encrypted_content"] from Codex) — drop before forwarding.
+    out.pop("include", None)
+    out.pop("previous_response_id", None)
     _apply_speed_mode(out, speed_mode, is_responses=True)
 
     # 1. Filter unsupported OpenAI-hosted tool types while preserving standard function tools

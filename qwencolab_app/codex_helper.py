@@ -13,6 +13,7 @@ from typing import Optional, Tuple
 
 
 CODEX_CONFIG_PATH = Path.home() / ".codex" / "config.toml"
+CODEX_PROFILE_PATH = Path.home() / ".codex" / "colab-qwen.config.toml"
 MANAGED_START = "# >>> qwencolab managed block >>>"
 MANAGED_END = "# <<< qwencolab managed block <<<"
 
@@ -21,31 +22,37 @@ def build_codex_profile_snippet(
     port: int,
     model_alias: str,
     api_key: str,
-    ctx_size: int = 262144,
+    ctx_size: int = 131072,
 ) -> str:
+    """Two-file layout current Codex expects: provider in config.toml,
+    profile settings in ~/.codex/colab-qwen.config.toml (codex --profile colab-qwen).
+    Auto-compact at 82% of ctx so long sessions compact instead of overflowing."""
     auto_compact = max(8192, int(ctx_size * 0.82))
+    tool_limit = min(12000, max(2048, ctx_size // 8))
     return f"""{MANAGED_START}
 [model_providers.colab_qwen]
 name = "QwenColab Qwen4 Uncensored"
 base_url = "http://127.0.0.1:{port}/v1"
 wire_api = "responses"
 env_key = "COLAB_QWEN_API_KEY"
+{MANAGED_END}
 
-[profiles.colab-qwen]
+# --- ~/.codex/colab-qwen.config.toml ---
 model = "{model_alias}"
 model_provider = "colab_qwen"
 model_context_window = {ctx_size}
 model_auto_compact_token_limit = {auto_compact}
-{MANAGED_END}"""
+tool_output_token_limit = {tool_limit}"""
 
 
 def install_codex_profile(
     port: int,
     model_alias: str,
     api_key: str,
-    ctx_size: int = 65536,
+    ctx_size: int = 131072,
 ) -> Tuple[Path, Optional[Path]]:
-    """Safely upsert the `[profiles.colab-qwen]` block into ~/.codex/config.toml.
+    """Upsert provider block into ~/.codex/config.toml and write the profile
+    file ~/.codex/colab-qwen.config.toml (current Codex profile layout).
 
     Never alters existing default `model_provider` or other user settings, and
     always creates a timestamped backup before modifying an existing file.
@@ -60,7 +67,9 @@ def install_codex_profile(
         )
         shutil.copy2(CODEX_CONFIG_PATH, backup_path)
 
-    block = build_codex_profile_snippet(port, model_alias, api_key, ctx_size)
+    snippet = build_codex_profile_snippet(port, model_alias, api_key, ctx_size)
+    block, _, profile_body = snippet.partition("\n\n# --- ~/.codex/colab-qwen.config.toml ---\n")
+    CODEX_PROFILE_PATH.write_text(profile_body + "\n", encoding="utf-8")
     pattern = re.compile(
         re.escape(MANAGED_START) + r".*?" + re.escape(MANAGED_END),
         re.DOTALL,

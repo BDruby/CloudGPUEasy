@@ -333,16 +333,15 @@ class DeploymentManager:
                 api_key=_new_api_key(),
             )
             self._resolve_preset(dep)
+            # Clamp user-supplied values to sane ranges (manual ctx can still
+            # exceed the recommendation, but not absurdly / OOM-guaranteed).
+            dep.ctx_size = max(0, min(dep.ctx_size, 262144))
+            dep.max_hours = max(0.25, min(dep.max_hours, 24.0))
+            if dep.speed_mode not in ("fast", "balanced", "deep"):
+                dep.speed_mode = "balanced"
             if dep.app == "llm" and not dep.ctx_size:
-                vram = next((g[2] for g in _FALLBACK_MODAL_GPUS if g[0] == dep.gpu_key), 0)
-                if dep.provider == "kaggle":
-                    vram = 32
-                elif dep.provider == "colab":
-                    vram = {"L4": 24, "G4": 96, "A100": 40, "T4": 16}.get(dep.gpu_key, 24)
-                elif dep.provider == "demo":
-                    vram = 24
                 preset = get_model_preset(dep.preset_key)
-                dep.ctx_size = recommended_ctx(vram or 24, preset) if preset else 65536
+                dep.ctx_size = recommended_ctx(self._dep_vram(dep), preset) if preset else 65536
                 dep.log(f"上下文已自动推荐：{dep.ctx_size}（{dep.gpu_label} + {dep.preset_name}）")
             if not dep.name:
                 dep.name = f"{provider}-{dep.app}-{dep.id[-4:]}"
@@ -351,6 +350,16 @@ class DeploymentManager:
             self._save()
         self._executor.submit(self._run, dep.id)
         return dep
+
+    @staticmethod
+    def _dep_vram(dep: Deployment) -> float:
+        if dep.provider == "kaggle":
+            return 32
+        if dep.provider == "colab":
+            return {"L4": 24, "G4": 96, "A100": 40, "T4": 16}.get(dep.gpu_key, 24)
+        if dep.provider == "demo":
+            return 24
+        return next((g[2] for g in _FALLBACK_MODAL_GPUS if g[0] == dep.gpu_key), 24)
 
     def _resolve_preset(self, dep: Deployment) -> None:
         if dep.provider == "modal":
@@ -543,8 +552,19 @@ class DeploymentManager:
         dep = self._must_get(dep_id)
         if dep.status not in ("ready", "idle"):
             raise ValueError(f"部署当前状态为 {dep.status}，就绪或空闲时才能切换应用")
+        if dep.provider != "demo" and dep.id not in self._runtime:
+            raise ValueError("部署已与控制台断开（detached），无法切换；请重启控制台尝试重连，或关机后重新部署")
         dep.app, dep.preset_key = app, preset_key
         self._resolve_preset(dep)
+        if dep.app == "llm":
+            # New model may need a smaller ctx on the same GPU (OOM guard):
+            # never keep a ctx above the recommendation for the new preset.
+            preset = get_model_preset(dep.preset_key)
+            if preset:
+                rec = recommended_ctx(self._dep_vram(dep), preset)
+                if dep.ctx_size > rec:
+                    dep.log(f"切换模型后上下文自动下调：{dep.ctx_size} → {rec}（防显存溢出）")
+                    dep.ctx_size = rec
         dep.ready_at = 0.0
         self._save()
         self._executor.submit(self._switch, dep.id)
@@ -563,6 +583,8 @@ class DeploymentManager:
 
     def stop_app(self, dep_id: str) -> Deployment:
         dep = self._must_get(dep_id)
+        if dep.provider != "demo" and dep.id not in self._runtime:
+            raise ValueError("部署已与控制台断开（detached），无法停应用；请重启控制台尝试重连，或直接关机释放")
         if dep.provider != "demo" and dep.id in self._runtime:
             self._runtime[dep.id]["client"].stop_app()
         dep.app_url = ""
@@ -586,6 +608,19 @@ class DeploymentManager:
                 from qwencolab_app.modal_backend import terminate_modal_hub
 
                 terminate_modal_hub(runtime["modal_sess"], clear_active=False)
+            elif dep.provider == "modal" and dep.sandbox_id:
+                # Detached (console restarted): terminate by sandbox id so
+                # billing really stops instead of only flipping UI state.
+                from qwencolab_app.modal_backend import ModalHubSession, terminate_modal_hub
+
+                ok, info = terminate_modal_hub(ModalHubSession(
+                    profile=dep.account, sandbox_id=dep.sandbox_id, app_name="",
+                    gpu_key=dep.gpu_key, gpu_label=dep.gpu_label, ctrl_url=dep.ctrl_url,
+                    llm_url=dep.upstream_url, comfy_url="", voxcpm_url="",
+                    control_token=dep.control_token, dashboard_url=dep.dashboard_url,
+                    started_at=dep.started_at), clear_active=False)
+                if not ok:
+                    raise RuntimeError(f"Modal 沙盒终止失败（{info}），请到 Modal 后台手动停 {dep.sandbox_id}")
             elif dep.provider == "colab":
                 if runtime.get("tunnel") is not None:
                     runtime["tunnel"].stop()
@@ -598,7 +633,10 @@ class DeploymentManager:
 
                 clear_active_kaggle_hub_session(dep.account)
         except Exception as exc:
+            dep.error = str(exc)
             dep.log(f"释放时出现异常（请到平台后台确认实例已停）：{exc}")
+            self._set(dep, "error", f"释放未确认：{exc}")
+            return
         dep.stopped_at = _now()
         dep.app_url = ""
         self._set(dep, "stopped", "云端 GPU 已释放，计费/额度消耗已停止")
@@ -622,7 +660,13 @@ class DeploymentManager:
         while True:
             time.sleep(6.0)
             for dep in list(self._deps.values()):
-                if dep.status not in ("ready", "idle") or dep.provider == "demo":
+                if dep.provider == "demo" or dep.status not in ACTIVE_STATUSES:
+                    continue
+                if dep.started_at and _now() - dep.started_at > dep.max_hours * 3600:
+                    dep.log(f"已达最长运行 {dep.max_hours} 小时，自动关机释放（防忘关计费）")
+                    self.stop(dep.id)
+                    continue
+                if dep.status not in ("ready", "idle"):
                     continue
                 client = self._runtime.get(dep.id, {}).get("client")
                 if client is None:

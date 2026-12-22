@@ -88,7 +88,7 @@ Codex / OpenAI SDK 填上就能用（`/v1/chat/completions`、`/v1/responses`、
 
 ## 接入 Codex CLI
 
-在 Hub 控制台启动 LLM 后，按 **`c`** 自动写入 `~/.codex/config.toml` 的 `[profiles.colab-qwen]`（自动备份原文件）：
+在 Hub 控制台启动 LLM 后，按 **`c`** 自动写入 `~/.codex/config.toml` 的 provider 并生成 profile 文件 `~/.codex/colab-qwen.config.toml`（含 82% 自动压缩阈值，自动备份原文件）：
 
 ```bash
 export COLAB_QWEN_API_KEY="sk-colab-qwen"
