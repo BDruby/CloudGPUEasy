@@ -268,11 +268,13 @@ class DeploymentManager:
                 self._runtime[dep.id] = {"client": client}
                 dep.log("控制台重启后已重新连接该部署")
             else:
-                dep.status = "error"
-                dep.error = "重新连接失败：云端底座无响应（可能已自动停机或被释放）。"
+                dep.status = "detached"
+                dep.phase_message = "重新连接失败：云端底座暂时无响应，可点「重新连接」重试，或关机释放。"
+                dep.log("重新连接失败：云端底座无响应")
         except Exception as exc:
-            dep.status = "error"
-            dep.error = f"重新连接失败: {exc}"
+            dep.status = "detached"
+            dep.phase_message = f"重新连接失败：{exc}，可点「重新连接」重试，或关机释放。"
+            dep.log(f"重新连接失败: {exc}")
         self._save()
 
     # ---------- queries ----------
@@ -290,6 +292,19 @@ class DeploymentManager:
             if dep.api_key and secrets.compare_digest(dep.api_key, api_key):
                 return dep
         return None
+
+    def reconnect(self, dep_id: str) -> Deployment:
+        dep = self._must_get(dep_id)
+        if dep.status not in ("detached", "error"):
+            raise ValueError(f"部署当前状态为 {dep.status}，无需重连")
+        if dep.provider == "colab":
+            raise ValueError("Colab 隧道随控制台重启断开，无法重连；请关机释放后重新部署")
+        dep.status = "detached"
+        dep.error = ""
+        dep.phase_message = "正在重新连接云端底座…"
+        self._save()
+        self._executor.submit(self._reattach, dep.id)
+        return dep
 
     # ---------- lifecycle ----------
     def create(self, spec: Dict[str, Any]) -> Deployment:
@@ -423,7 +438,6 @@ class DeploymentManager:
         except Exception as exc:
             dep.error = str(exc)
             self._set(dep, "error", f"部署失败：{exc}")
-            traceback.print_exc()
 
     # ----- provider boots (lazy imports: missing SDKs only break that provider) -----
     def _boot_demo(self, dep: Deployment) -> None:
@@ -1031,6 +1045,8 @@ def make_handler(manager: DeploymentManager, web_token: str = "") -> type:
                     try:
                         if action == "stop":
                             dep = manager.stop(dep_id)
+                        elif action == "reconnect":
+                            dep = manager.reconnect(dep_id)
                         elif action == "stop-app":
                             dep = manager.stop_app(dep_id)
                         elif action == "switch":

@@ -323,6 +323,7 @@ function depCard(d){
       <button class="btn small" onclick="openLogs('${d.id}','${esc(d.name)}')">日志</button>
       ${d.app==='llm'&&d.status==='ready'?`<button class="btn small" onclick="testDep('${d.id}')">测试 API</button>`:''}
       ${d.dashboard_url?`<a class="btn small" href="${esc(d.dashboard_url)}" target="_blank" rel="noopener">平台后台 ↗</a>`:''}
+      ${d.status==='detached'?`<button class="btn small primary" onclick="act('${d.id}','reconnect','正在重新连接…')">重新连接</button>`:''}
       ${['ready','idle'].includes(d.status)?`
         <select id="sw-${d.id}" style="width:auto;padding:5px">
           <option value="llm">切到 LLM</option><option value="comfyui">切到 ComfyUI</option>
