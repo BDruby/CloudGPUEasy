@@ -132,6 +132,27 @@ def _apply_speed_mode(payload: dict, mode: str, is_responses: bool) -> None:
         payload.setdefault("presence_penalty", 0.0)
 
 
+_IMAGE_PART_TYPES = {"image_url", "input_image", "image"}
+
+
+def _strip_image_parts(content):
+    """Replace image content parts with a text placeholder.
+
+    Deployed models are text-only (no mmproj); clients like OpenCode resend
+    session history containing images, and llama-server hard-fails the whole
+    request ("image input is not supported"). Degrade to text instead.
+    """
+    if not isinstance(content, list):
+        return content
+    out = []
+    for part in content:
+        if isinstance(part, dict) and part.get("type") in _IMAGE_PART_TYPES:
+            out.append({"type": "text", "text": "[图片已省略：当前部署为纯文本模型，不支持看图]"})
+        else:
+            out.append(part)
+    return out
+
+
 def normalize_responses_payload(payload: dict, speed_mode: str = "balanced") -> dict:
     """Normalize an OpenAI /v1/responses request payload for Qwen3.8 llama-server."""
     if not isinstance(payload, dict):
@@ -234,6 +255,12 @@ def normalize_responses_payload(payload: dict, speed_mode: str = "balanced") -> 
                     item.get("output"), ensure_ascii=False
                 )
 
+        if isinstance(item.get("content"), list):
+            item["content"] = [
+                ({"type": "input_text", "text": "[图片已省略：当前部署为纯文本模型，不支持看图]"}
+                 if isinstance(part, dict) and part.get("type") in _IMAGE_PART_TYPES else part)
+                for part in item["content"]
+            ]
         seen_non_system = True
         clean_input.append(item)
 
@@ -280,6 +307,7 @@ def normalize_chat_payload(payload: dict, speed_mode: str = "balanced") -> dict:
         else:
             seen_non_system = True
             msg_copy = dict(msg)
+            msg_copy["content"] = _strip_image_parts(msg_copy.get("content"))
             tool_calls = msg_copy.get("tool_calls")
             if isinstance(tool_calls, list):
                 fixed_calls = []
