@@ -10,8 +10,9 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 import tempfile
 
+from qwencolab_app import gpu_hub
 from qwencolab_app.models import get_model_preset
-from qwencolab_app.web_console import DeploymentManager, make_handler, recommended_ctx
+from qwencolab_app.web_console import Deployment, DeploymentManager, make_handler, recommended_ctx
 
 
 class WebConsoleDemoTest(unittest.TestCase):
@@ -119,6 +120,90 @@ class WebConsoleDemoTest(unittest.TestCase):
 
         status, _ = self.call("POST", f"/api/deployments/{dep['id']}/delete", {})
         self.assertEqual(status, 200)
+
+
+class DetachedLifecycleTest(unittest.TestCase):
+    """Detached (console restarted, cloud base still billing) must not fall
+    through the cracks: max-hours auto-stop, honest stop, no record delete."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.manager = DeploymentManager(demo=False,
+                                         registry_path=Path(self.tmp.name) / "reg.json")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def add(self, **kw):
+        dep = Deployment(id=kw.pop("id", "dep_test"), name="t",
+                         provider=kw.pop("provider", "modal"), **kw)
+        self.manager._deps[dep.id] = dep
+        return dep
+
+    def test_detached_cannot_be_deleted(self):
+        dep = self.add(status="detached", sandbox_id="sb-1")
+        with self.assertRaises(ValueError):
+            self.manager.delete(dep.id)
+        self.assertIn(dep.id, self.manager._deps)
+
+    def test_detached_max_hours_auto_stop(self):
+        dep = self.add(status="detached", started_at=time.time() - 5 * 3600,
+                       max_hours=4.0)
+        stopped = []
+        self.manager.stop = lambda dep_id: stopped.append(dep_id)
+        self.manager._poll_once()
+        self.assertEqual(stopped, [dep.id])
+
+    def test_kaggle_detached_stop_failure_is_not_fake_stopped(self):
+        dep = self.add(provider="kaggle", status="detached",
+                       ctrl_url="https://hub.example", account="someone")
+
+        class DeadHub:
+            def __init__(self, *a):
+                pass
+
+            def shutdown_hub(self, timeout=12.0):
+                return False, "connection refused"
+
+        orig = gpu_hub.HubClient
+        gpu_hub.HubClient = DeadHub
+        try:
+            self.manager._stop(dep.id)
+        finally:
+            gpu_hub.HubClient = orig
+        self.assertEqual(dep.status, "error")
+        self.assertIn("未确认", dep.error)
+
+    def test_reattach_refreshes_app_and_upstream(self):
+        dep = self.add(provider="kaggle", status="detached", app="comfyui",
+                       ctrl_url="https://hub.example",
+                       upstream_url="https://old.example")
+
+        class LiveHub:
+            def __init__(self, *a):
+                pass
+
+            def check_health(self, timeout=5.0):
+                return True
+
+            def get_status(self, timeout=8.0):
+                return {"state": "ready", "active_app": "llm",
+                        "app_url": "https://new.example/"}
+
+        orig = gpu_hub.HubClient
+        gpu_hub.HubClient = LiveHub
+        try:
+            self.manager._reattach(dep.id)
+        finally:
+            gpu_hub.HubClient = orig
+        self.assertEqual(dep.status, "ready")
+        self.assertEqual(dep.app, "llm")
+        self.assertEqual(dep.upstream_url, "https://new.example")
+
+    def test_reattach_does_not_resurrect_stopped(self):
+        dep = self.add(status="stopped", ctrl_url="https://hub.example")
+        self.manager._reattach(dep.id)
+        self.assertEqual(dep.status, "stopped")
 
 
 class RecommendedCtxTest(unittest.TestCase):

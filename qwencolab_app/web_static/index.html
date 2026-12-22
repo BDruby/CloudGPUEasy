@@ -135,6 +135,7 @@
     </div>
     <button class="btn primary" id="btn-create">🚀 开始部署（可连续多开）</button>
     <div id="accounts">账号状态加载中…</div>
+    <div id="quota" style="margin-top:6px;font-size:12.5px;color:var(--muted)">额度查询中…</div>
   </section>
 
   <section>
@@ -312,7 +313,7 @@ function depCard(d){
       <b>${esc(d.provider)}</b>${d.account?' · '+esc(d.account):''} · ${esc(d.gpu_label||d.gpu_key)}<br>
       应用 <b>${esc(d.app)}</b> · ${esc(d.preset_name)}<br>
       ${esc(d.phase_message||'')}
-      ${d.started_at?`<br>已运行 <b>${fmtElapsed(d.elapsed_sec)}</b>${d.price_usd_hr?` · $${d.price_usd_hr}/h · 预估 <b>$${d.est_cost_usd}</b>`:''}`:''}
+      ${d.started_at?`<br>已运行 <b>${fmtElapsed(d.elapsed_sec)}</b>${d.price_usd_hr?(d.ready_at?` · $${d.price_usd_hr}/h · 就绪后预估 <b>$${d.est_cost_usd}</b>`:` · $${d.price_usd_hr}/h · 就绪后开始计费预估`):''}`:''}
       ${gpu?`<br>显存 ${(gpu.used_mb/1024).toFixed(1)} / ${(gpu.total_mb/1024).toFixed(0)} GB
              <div class="bar"><i style="width:${vramPct}%"></i></div>`:''}
       ${d.hub_status?.disk_free_gb?`磁盘剩余 ${Number(d.hub_status.disk_free_gb).toFixed(0)} GB`:''}
@@ -342,6 +343,20 @@ function render(){
   $('st-ready').textContent = deployments.filter(d=>d.status==='ready').length;
   $('st-running').textContent = deployments.filter(d=>['queued','booting','starting_app'].includes(d.status)).length;
   $('st-cost').textContent = '$' + deployments.reduce((s,d)=>s+(d.est_cost_usd||0),0).toFixed(2);
+}
+async function loadQuota(){
+  const q = await api('/api/quota').catch(()=>null);
+  if(!q){ $('quota').textContent='额度查询失败'; return; }
+  const m = q.modal||{};
+  let html = m.available
+    ? `Modal 本周期已用 <b>$${m.metered_cost_usd}</b> · $30 额度预估剩余 <b>$${m.est_credit_remaining_usd}</b>`
+    : `Modal 剩余额度：<a href="${m.dashboard_url||'https://modal.com/settings/usage'}" target="_blank" rel="noopener">在官方后台查看 ↗</a>`;
+  for(const k of (q.kaggle||[])){
+    html += k.available
+      ? `<br>Kaggle ${esc(k.username)} 本周 GPU 剩余 <b>${k.gpu_remaining_hours}h</b> / ${k.gpu_total_hours}h`
+      : `<br>Kaggle ${esc(k.username)} 剩余时长查询不到（${esc(k.error||'未知')}）`;
+  }
+  $('quota').innerHTML = html;
 }
 async function refresh(){
   try{
@@ -414,7 +429,8 @@ $('btn-create').addEventListener('click', async ()=>{
         :(m.installed?'未登录，终端运行 ./qwencolab add-modal':'未安装 modal SDK')}<br>`+
       `Kaggle：${(accounts.kaggle||[]).length} 个账号 · Colab：${(accounts.colab||[]).length} 个账号`;
   }
-  refreshForm(); refresh();
+  refreshForm(); refresh(); loadQuota();
+  setInterval(loadQuota, 300000);
   setInterval(refresh, 2500);
 })();
 </script>

@@ -79,3 +79,14 @@ OpenAI SDK、Cursor 等任何 OpenAI 兼容客户端填上就能用。
 - 网关用量统计（每部署请求数/token/延迟）与多 Key 管理
 - Anthropic Messages 兼容层（Claude Code 直连）
 - 自定义域名与多用户登录（团队版）
+
+## OpenCode 插件（免改配置）
+
+把 `integrations/opencode/cloudgpueasy.js` 复制到 `~/.config/opencode/plugins/cloudgpueasy.js`，
+OpenCode 启动时会自动从控制台拉取就绪的 LLM 部署并注册为 provider（多部署并行时每个部署一个 provider），
+API Key 每次部署都换也不用再改配置文件。云端版控制台需设置环境变量 `CGE_CONSOLE_URL` 与 `CGE_WEB_TOKEN`。
+
+## 额度显示
+
+控制台左侧显示 Modal 本周期已用金额与 $30 额度预估剩余（Modal 不提供精确剩余额度接口，为估算值；
+查不到时给官方后台链接），以及每个 Kaggle 账号本周 GPU 剩余时长。预估花费从部署就绪后开始计算。

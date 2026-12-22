@@ -33,6 +33,7 @@ import argparse
 import http.client
 import json
 import os
+import re
 import secrets
 import ssl
 import threading
@@ -147,7 +148,13 @@ class Deployment:
             end = self.stopped_at or _now()
             elapsed = max(0.0, end - self.started_at)
         d["elapsed_sec"] = int(elapsed)
-        d["est_cost_usd"] = round(elapsed / 3600.0 * self.price_usd_hr, 4) if self.price_usd_hr else 0.0
+        # Estimated cost starts once the deployment is ready (GPU up and
+        # serving), not from apply/boot time.
+        billable = 0.0
+        if self.ready_at:
+            billable = max(0.0, (self.stopped_at or _now()) - self.ready_at)
+        d["billable_sec"] = int(billable)
+        d["est_cost_usd"] = round(billable / 3600.0 * self.price_usd_hr, 4) if self.price_usd_hr else 0.0
         d["gateway_base_url"] = base_url.rstrip("/") + "/v1"
         d["direct_base_url"] = (self.upstream_url.rstrip("/") + "/v1") if self.upstream_url else ""
         return d
@@ -235,6 +242,7 @@ class DeploymentManager:
             data = json.loads(self.registry_path.read_text(encoding="utf-8"))
         except Exception:
             return
+        reattach_ids = []
         for raw in data.get("deployments", []):
             try:
                 dep = Deployment(**{k: v for k, v in raw.items() if k in Deployment.__dataclass_fields__})
@@ -246,11 +254,18 @@ class DeploymentManager:
             elif dep.status in ("ready", "idle"):
                 dep.status = "detached"
                 dep.phase_message = "控制台重启后待重新连接…"
-                self._executor.submit(self._reattach, dep.id)
+                reattach_ids.append(dep.id)
             self._deps[dep.id] = dep
+        # Submit only after every deployment is registered: a reattach thread
+        # that runs mid-load would find no deployment (silent no-op) or _save()
+        # a registry missing the not-yet-loaded deployments.
+        for dep_id in reattach_ids:
+            self._executor.submit(self._reattach, dep_id)
 
     def _reattach(self, dep_id: str) -> None:
         dep = self._deps.get(dep_id)
+        if dep and dep.status in ("stopping", "stopped"):
+            return  # user shut it down while a reconnect was in flight
         if not dep or dep.provider == "colab":
             if dep:
                 dep.phase_message = "Colab 隧道随控制台重启断开；云端会话可能仍在运行，可在终端 ./qwencolab stop 释放，或重新部署。"
@@ -262,16 +277,33 @@ class DeploymentManager:
             client = HubClient(dep.ctrl_url, dep.control_token)
             if client.check_health(timeout=5.0):
                 st = client.get_status(timeout=8.0)
+                if dep.status in ("stopping", "stopped"):
+                    return  # do not resurrect a deployment shut down mid-reconnect
                 dep.hub_status = st
+                # Trust the hub over the saved record: the active app and its
+                # tunnel URL may have changed since the console last saw it.
+                active = str(st.get("active_app") or "")
+                if active in ("llm", "comfyui", "voxcpm"):
+                    dep.app = active
+                if dep.app == "llm":
+                    if dep.provider == "kaggle" and st.get("app_url"):
+                        dep.upstream_url = str(st["app_url"]).rstrip("/")
+                    dep.app_url = ""
+                elif st.get("app_url"):
+                    dep.app_url = str(st["app_url"])
                 dep.status = "ready" if st.get("state") == "ready" else "idle"
                 dep.phase_message = "已重新连接云端底座"
                 self._runtime[dep.id] = {"client": client}
                 dep.log("控制台重启后已重新连接该部署")
             else:
+                if dep.status in ("stopping", "stopped"):
+                    return
                 dep.status = "detached"
                 dep.phase_message = "重新连接失败：云端底座暂时无响应，可点「重新连接」重试，或关机释放。"
                 dep.log("重新连接失败：云端底座无响应")
         except Exception as exc:
+            if dep.status in ("stopping", "stopped"):
+                return
             dep.status = "detached"
             dep.phase_message = f"重新连接失败：{exc}，可点「重新连接」重试，或关机释放。"
             dep.log(f"重新连接失败: {exc}")
@@ -616,8 +648,20 @@ class DeploymentManager:
         runtime = self._runtime.pop(dep.id, {})
         try:
             client = runtime.get("client")
+            if client is None and dep.ctrl_url and dep.provider in ("modal", "kaggle"):
+                # Detached (console restarted): rebuild the hub client from the
+                # saved control URL so shutdown really reaches the cloud base.
+                # Without this, Kaggle stop only cleared the local record while
+                # the session kept consuming quota.
+                from qwencolab_app.gpu_hub import HubClient
+
+                client = HubClient(dep.ctrl_url, dep.control_token)
             if client is not None:
-                client.shutdown_hub()
+                ok, info = client.shutdown_hub()
+                if not ok and dep.provider == "kaggle":
+                    raise RuntimeError(
+                        f"Kaggle 底座关机未确认（{info}），会话可能仍在运行；"
+                        "请到 Kaggle 后台确认已停，确认后可删除这条记录")
             if dep.provider == "modal" and runtime.get("modal_sess") is not None:
                 from qwencolab_app.modal_backend import terminate_modal_hub
 
@@ -657,7 +701,9 @@ class DeploymentManager:
 
     def delete(self, dep_id: str) -> None:
         dep = self._must_get(dep_id)
-        if dep.status in ACTIVE_STATUSES:
+        if dep.status in ACTIVE_STATUSES + ("detached",):
+            # Detached still bills in the cloud; deleting the record would
+            # throw away the sandbox/control info needed to stop it.
             raise ValueError("部署仍在运行，请先关机释放 GPU 再删除记录")
         with self._lock:
             self._deps.pop(dep_id, None)
@@ -673,22 +719,169 @@ class DeploymentManager:
     def _poll_loop(self) -> None:
         while True:
             time.sleep(6.0)
-            for dep in list(self._deps.values()):
-                if dep.provider == "demo" or dep.status not in ACTIVE_STATUSES:
-                    continue
-                if dep.started_at and _now() - dep.started_at > dep.max_hours * 3600:
-                    dep.log(f"已达最长运行 {dep.max_hours} 小时，自动关机释放（防忘关计费）")
-                    self.stop(dep.id)
-                    continue
-                if dep.status not in ("ready", "idle"):
-                    continue
-                client = self._runtime.get(dep.id, {}).get("client")
-                if client is None:
-                    continue
-                try:
-                    dep.hub_status = client.get_status(timeout=6.0)
-                except Exception:
-                    dep.log("状态轮询失败：云端底座暂时无响应")
+            self._poll_once()
+
+    def _poll_once(self) -> None:
+        for dep in list(self._deps.values()):
+            # Detached deployments still bill in the cloud, so the max-hours
+            # auto-stop must cover them too, not only ACTIVE_STATUSES.
+            if dep.provider == "demo" or dep.status not in ACTIVE_STATUSES + ("detached",):
+                continue
+            if dep.started_at and _now() - dep.started_at > dep.max_hours * 3600:
+                dep.log(f"已达最长运行 {dep.max_hours} 小时，自动关机释放（防忘关计费）")
+                self.stop(dep.id)
+                continue
+            if dep.status not in ("ready", "idle"):
+                continue
+            client = self._runtime.get(dep.id, {}).get("client")
+            if client is None:
+                continue
+            try:
+                dep.hub_status = client.get_status(timeout=6.0)
+            except Exception:
+                dep.log("状态轮询失败：云端底座暂时无响应")
+
+
+
+# ---------------------------------------------------------------------------
+# Account quota (best-effort: Modal billing summary / Kaggle accelerator quota)
+# ---------------------------------------------------------------------------
+
+_QUOTA_CACHE: Dict[str, Any] = {"at": 0.0, "data": None}
+
+
+def _num(value: Any) -> Optional[float]:
+    try:
+        return float(value)  # Decimal/str/float
+    except Exception:
+        return None
+
+
+def _modal_quota() -> Dict[str, Any]:
+    """Current-cycle Modal usage via SDK billing summary when available.
+
+    Modal does not expose an exact remaining-credit balance; estimate the
+    Starter $30/month credit remainder from metered cost and label it as an
+    estimate. Falls back to a dashboard link when the SDK lacks the API.
+    """
+    out: Dict[str, Any] = {"available": False, "dashboard_url": "https://modal.com/settings/usage"}
+    try:
+        import modal
+
+        ws = modal.Workspace.from_context()
+        summary = ws.billing.summary()
+        # Summary shape varies by SDK version; read defensively.
+        def pick(obj: Any, *names: str) -> Optional[float]:
+            for name in names:
+                v = obj.get(name) if isinstance(obj, dict) else getattr(obj, name, None)
+                n = _num(v)
+                if n is not None:
+                    return n
+            return None
+
+        cycles = summary if isinstance(summary, (list, tuple)) else [summary]
+        latest = cycles[-1] if cycles else None
+        if latest is None:
+            return out
+        metered = pick(latest, "metered_cost", "total_metered_cost", "usage", "cost")
+        billed = pick(latest, "billed_cost", "total_billed_cost", "amount_due")
+        adjustments = latest.get("adjustments") if isinstance(latest, dict) else getattr(latest, "adjustments", None)
+        credits = None
+        if isinstance(adjustments, dict):
+            for k, v in adjustments.items():
+                if "credit" in str(k).lower():
+                    credits = abs(_num(v) or 0.0)
+        if metered is None:
+            return out
+        out.update({
+            "available": True,
+            "metered_cost_usd": round(metered, 2),
+            "billed_cost_usd": round(billed, 2) if billed is not None else None,
+            "credits_applied_usd": round(credits, 2) if credits is not None else None,
+            # Starter plan includes $30/month credits; remainder is an estimate.
+            "est_credit_remaining_usd": round(max(0.0, 30.0 - metered), 2),
+            "credit_allowance_usd": 30.0,
+        })
+    except Exception as exc:
+        out["error"] = str(exc)[:160]
+    return out
+
+
+def _kaggle_quota_one(username: str) -> Dict[str, Any]:
+    """Weekly GPU quota remaining for one Kaggle account (best-effort)."""
+    out: Dict[str, Any] = {"username": username, "available": False}
+    try:
+        from qwencolab_app.kaggle_backend import _load_secret_payload
+
+        payload = _load_secret_payload(username) or {}
+        token = payload.get("token") or payload.get("access_token") or payload.get("key") or ""
+        headers = {"Accept": "application/json"}
+        if str(token).startswith("KGAT_"):
+            headers["Authorization"] = f"Bearer {token}"
+        elif token:
+            import base64
+
+            headers["Authorization"] = "Basic " + base64.b64encode(
+                f"{username}:{token}".encode()).decode()
+        else:
+            out["error"] = "无可用凭证（OAuth 账号请在 Kaggle 网页查看额度）"
+            return out
+        req = urllib.request.Request(
+            "https://www.kaggle.com/api/v1/kernels/quota", headers=headers)
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+
+        def hours(value: Any) -> Optional[float]:
+            if isinstance(value, (int, float)):
+                return float(value) / 3600.0 if value > 200 else float(value)
+            if isinstance(value, str):
+                # protobuf duration like "108000s" or "30h"
+                m = re.match(r"^([\d.]+)s$", value.strip())
+                if m:
+                    return float(m.group(1)) / 3600.0
+                m = re.match(r"^([\d.]+)h", value.strip())
+                if m:
+                    return float(m.group(1))
+            if isinstance(value, dict):
+                secs = _num(value.get("seconds")) or 0.0
+                secs += (_num(value.get("nanos")) or 0.0) / 1e9
+                return secs / 3600.0 if secs else None
+            return None
+
+        gpu = data.get("gpuQuota") or data.get("gpu_quota") or {}
+        total = hours(gpu.get("totalTimeAllowed") or gpu.get("total_time_allowed"))
+        used = hours(gpu.get("timeUsed") or gpu.get("time_used"))
+        reserved = hours(gpu.get("timeReserved") or gpu.get("time_reserved")) or 0.0
+        if total is None or used is None:
+            out["error"] = "额度接口返回格式未知"
+            return out
+        out.update({
+            "available": True,
+            "gpu_total_hours": round(total, 1),
+            "gpu_used_hours": round(used, 1),
+            "gpu_remaining_hours": round(max(0.0, total - used - reserved), 1),
+            "refresh_time": data.get("quotaRefreshTime") or data.get("quota_refresh_time") or "",
+        })
+    except Exception as exc:
+        out["error"] = str(exc)[:160]
+    return out
+
+
+def build_quota() -> Dict[str, Any]:
+    now = _now()
+    if _QUOTA_CACHE["data"] is not None and now - _QUOTA_CACHE["at"] < 300:
+        return _QUOTA_CACHE["data"]
+    kaggle_accounts: List[Dict[str, Any]] = []
+    if not CLOUD_MODE:
+        try:
+            from qwencolab_app.kaggle_backend import list_kaggle_accounts
+
+            kaggle_accounts = [_kaggle_quota_one(r.username) for r in list_kaggle_accounts()]
+        except Exception:
+            pass
+    data = {"modal": _modal_quota(), "kaggle": kaggle_accounts, "checked_at": int(now)}
+    _QUOTA_CACHE.update({"at": now, "data": data})
+    return data
 
 
 # ---------------------------------------------------------------------------
@@ -1003,6 +1196,8 @@ def make_handler(manager: DeploymentManager, web_token: str = "") -> type:
                     return self._json(200, build_catalog(demo=manager.demo))
                 if path == "/api/accounts":
                     return self._json(200, build_accounts())
+                if path == "/api/quota":
+                    return self._json(200, build_quota())
                 if path == "/api/deployments":
                     return self._json(200, {"deployments": [d.public(self._base_url()) for d in manager.list()]})
                 if path.startswith("/api/deployments/"):
