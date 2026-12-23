@@ -203,6 +203,7 @@ class DeploymentManager:
         self._lock = threading.RLock()
         self._deps: Dict[str, Deployment] = {}
         self._runtime: Dict[str, Any] = {}  # id -> {client, tunnel, modal_sess, ...}
+        self.default_api_key: str = ""  # stable key reused by new deployments
         self._executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="cge-deploy")
         self._load_registry()
         self._poller = threading.Thread(target=self._poll_loop, daemon=True, name="cge-poller")
@@ -216,8 +217,9 @@ class DeploymentManager:
                 os.chmod(self.registry_path.parent, 0o700)
             except OSError:
                 pass
-            payload = {"deployments": [asdict(d) for d in self._deps.values()]}
-            tmp = self.registry_path.with_suffix(".tmp")
+            payload = {"deployments": [asdict(d) for d in self._deps.values()],
+                       "default_api_key": self.default_api_key}
+            tmp = self.registry_path.with_suffix(f".tmp-{secrets.token_hex(4)}")
             tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
             try:
                 os.chmod(tmp, 0o600)
@@ -242,6 +244,7 @@ class DeploymentManager:
             data = json.loads(self.registry_path.read_text(encoding="utf-8"))
         except Exception:
             return
+        self.default_api_key = str(data.get("default_api_key") or "")
         reattach_ids = []
         for raw in data.get("deployments", []):
             try:
@@ -320,10 +323,35 @@ class DeploymentManager:
     def by_api_key(self, api_key: str) -> Optional[Deployment]:
         if not api_key:
             return None
-        for dep in self._deps.values():
-            if dep.api_key and secrets.compare_digest(dep.api_key, api_key):
-                return dep
-        return None
+        matches = [d for d in self._deps.values()
+                   if d.api_key and secrets.compare_digest(d.api_key, api_key)]
+        if not matches:
+            return None
+        # A stable/shared key may match several deployments: route to the
+        # most recently ready LLM one, so clients never reconfigure.
+        ready = [d for d in matches if d.app == "llm" and d.status == "ready"]
+        pool = ready or matches
+        return max(pool, key=lambda d: d.ready_at or d.created_at)
+
+    @staticmethod
+    def _validate_api_key(key: str) -> str:
+        key = (key or "").strip()
+        if len(key) < 8 or any(c.isspace() for c in key):
+            raise ValueError("API Key 至少 8 位且不能含空格")
+        return key
+
+    def set_default_api_key(self, key: str) -> str:
+        # Empty clears the stable key (new deployments get random keys again).
+        self.default_api_key = self._validate_api_key(key) if key.strip() else ""
+        self._save()
+        return self.default_api_key
+
+    def set_deployment_api_key(self, dep_id: str, key: str) -> Deployment:
+        dep = self._must_get(dep_id)
+        dep.api_key = self._validate_api_key(key) if key.strip() else _new_api_key()
+        dep.log("API Key 已手动更换")
+        self._save()
+        return dep
 
     def reconnect(self, dep_id: str) -> Deployment:
         dep = self._must_get(dep_id)
@@ -377,7 +405,7 @@ class DeploymentManager:
                 speed_mode=str(spec.get("speed_mode") or "balanced"),
                 ctx_size=int(spec.get("ctx_size") or 0),  # 0 = auto by GPU + model
                 max_hours=float(spec.get("max_hours") or 4.0),
-                api_key=_new_api_key(),
+                api_key=self.default_api_key or _new_api_key(),
             )
             self._resolve_preset(dep)
             # Clamp user-supplied values to sane ranges (manual ctx can still
@@ -1198,6 +1226,8 @@ def make_handler(manager: DeploymentManager, web_token: str = "") -> type:
                     return self._json(200, build_accounts())
                 if path == "/api/quota":
                     return self._json(200, build_quota())
+                if path == "/api/settings":
+                    return self._json(200, {"default_api_key": manager.default_api_key})
                 if path == "/api/deployments":
                     return self._json(200, {"deployments": [d.public(self._base_url()) for d in manager.list()]})
                 if path.startswith("/api/deployments/"):
@@ -1226,6 +1256,12 @@ def make_handler(manager: DeploymentManager, web_token: str = "") -> type:
                 if not self._authorized(query):
                     return self._json(401, {"error": "需要 Web 访问令牌"})
                 payload = json.loads(body.decode("utf-8")) if body else {}
+                if path == "/api/settings/api-key":
+                    try:
+                        key = manager.set_default_api_key(str(payload.get("api_key") or ""))
+                    except ValueError as exc:
+                        return self._json(400, {"error": str(exc)})
+                    return self._json(200, {"default_api_key": key})
                 if path == "/api/deployments":
                     try:
                         dep = manager.create(payload)
@@ -1240,6 +1276,9 @@ def make_handler(manager: DeploymentManager, web_token: str = "") -> type:
                     try:
                         if action == "stop":
                             dep = manager.stop(dep_id)
+                        elif action == "api-key":
+                            dep = manager.set_deployment_api_key(
+                                dep_id, str(payload.get("api_key") or ""))
                         elif action == "reconnect":
                             dep = manager.reconnect(dep_id)
                         elif action == "stop-app":

@@ -136,6 +136,13 @@
     <button class="btn primary" id="btn-create">🚀 开始部署（可连续多开）</button>
     <div id="accounts">账号状态加载中…</div>
     <div id="quota" style="margin-top:6px;font-size:12.5px;color:var(--muted)">额度查询中…</div>
+    <label style="margin-top:14px">常用 API Key（新部署默认共用，客户端配一次即可）</label>
+    <div style="display:flex;gap:6px">
+      <input id="f-default-key" placeholder="未设置：每次部署随机生成" style="flex:1">
+      <button class="btn small" onclick="saveDefaultKey()">保存</button>
+      <button class="btn small" onclick="genDefaultKey()">随机生成</button>
+    </div>
+    <p class="hint">设置后所有新部署共用这个 Key，网关自动路由到最近就绪的部署；清空保存则恢复随机。单张卡片上也能单独改 Key。</p>
   </section>
 
   <section>
@@ -296,7 +303,8 @@ function depCard(d){
       <div class="kv"><span>Base URL</span><code>${esc(d.gateway_base_url)}</code>
         <button onclick="copyText('${esc(d.gateway_base_url)}','Base URL')">复制</button></div>
       <div class="kv"><span>API Key</span><code>${esc(d.api_key.slice(0,14))}••••••••</code>
-        <button onclick="copyText('${esc(d.api_key)}','API Key')">复制</button></div>
+        <button onclick="copyText('${esc(d.api_key)}','API Key')">复制</button>
+        <button onclick="editDepKey('${d.id}')">更换</button></div>
       <div class="kv"><span>Model</span><code>${esc(d.model_alias)}</code>
         <button onclick="copyText('${esc(d.model_alias)}','Model')">复制</button></div>
       <details><summary>接入代码：curl / Python / Codex CLI / OpenCode</summary>
@@ -343,6 +351,27 @@ function render(){
   $('st-ready').textContent = deployments.filter(d=>d.status==='ready').length;
   $('st-running').textContent = deployments.filter(d=>['queued','booting','starting_app'].includes(d.status)).length;
   $('st-cost').textContent = '$' + deployments.reduce((s,d)=>s+(d.est_cost_usd||0),0).toFixed(2);
+}
+async function loadSettings(){
+  const st = await api('/api/settings').catch(()=>null);
+  if(st) $('f-default-key').value = st.default_api_key || '';
+}
+async function saveDefaultKey(){
+  try{ await api('/api/settings/api-key','POST',{api_key:$('f-default-key').value.trim()});
+    toast($('f-default-key').value.trim()?'常用 Key 已保存，新部署将共用':'已恢复随机 Key'); }
+  catch(e){ toast(e.message); }
+}
+function genDefaultKey(){
+  const a=new Uint8Array(18); crypto.getRandomValues(a);
+  $('f-default-key').value='sk-cge-'+[...a].map(b=>b.toString(16).padStart(2,'0')).join('');
+  saveDefaultKey();
+}
+async function editDepKey(id){
+  const v = prompt('输入新的 API Key（留空 = 随机生成一个）：','');
+  if(v===null) return;
+  try{ await api(`/api/deployments/${id}/api-key`,'POST',{api_key:v.trim()});
+    toast('API Key 已更换'); refresh(); }
+  catch(e){ toast(e.message); }
 }
 async function loadQuota(){
   const q = await api('/api/quota').catch(()=>null);
@@ -429,7 +458,7 @@ $('btn-create').addEventListener('click', async ()=>{
         :(m.installed?'未登录，终端运行 ./qwencolab add-modal':'未安装 modal SDK')}<br>`+
       `Kaggle：${(accounts.kaggle||[]).length} 个账号 · Colab：${(accounts.colab||[]).length} 个账号`;
   }
-  refreshForm(); refresh(); loadQuota();
+  refreshForm(); refresh(); loadQuota(); loadSettings();
   setInterval(loadQuota, 300000);
   setInterval(refresh, 2500);
 })();
