@@ -355,6 +355,12 @@ def _format_modal_sandbox_error(exc: Exception) -> str:
         )
     if "token" in low and ("invalid" in low or "missing" in low or "auth" in low):
         return f"Modal 登录凭证无效或已过期，请运行 ./qwencolab add-modal 重新授权 ({msg[:200]})"
+    if "could not connect" in low or "connection" in low and ("timeout" in low or "refused" in low or "reset" in low):
+        return (
+            "连不上 Modal 服务器（网络层超时，未产生费用）。常见原因：当前节点/代理到 "
+            "api.modal.com 不通或被限速。建议：换一个节点（或关代理直连）后重试；"
+            "终端里先跑 curl -I https://api.modal.com 验证连通性。"
+        )
     if "payment" in low or "card" in low or "billing" in low:
         return (
             "Modal 提示需要完善账单/支付方式后才能解锁每月 $30 免费额度与 GPU：\n"
@@ -471,17 +477,35 @@ def boot_modal_hub(
             f"[modal] 正在连接工作区 ({active_profile})，准备挂载持久化缓存卷 {MODAL_VOLUME_NAME} ..."
         )
 
-    try:
+    def _connect_phase():
         mclient = _modal_client_for_profile(profile)
         app = modal.App.lookup(MODAL_APP_NAME, create_if_missing=True, client=mclient)
         volume = modal.Volume.from_name(MODAL_VOLUME_NAME, create_if_missing=True, client=mclient)
         image = build_modal_hub_image()
-
         if on_line:
             on_line(
                 f"[modal] 正在构建/校验 CUDA 12.8 + PyTorch 缓存镜像（首次约 1–3 分钟，后续秒开）..."
             )
         image.build(app)
+        return mclient, app, volume, image
+
+    try:
+        last_exc: Optional[Exception] = None
+        for attempt in range(1, 4):
+            try:
+                mclient, app, volume, image = _connect_phase()
+                break
+            except Exception as exc:
+                last_exc = exc
+                low = str(exc).lower()
+                if "connect" not in low and "timeout" not in low and "unavailable" not in low:
+                    raise
+                if attempt < 3:
+                    if on_line:
+                        on_line(f"[modal] 连接 Modal 失败（第 {attempt} 次），{attempt * 5} 秒后重试…")
+                    time.sleep(attempt * 5)
+        else:
+            raise last_exc  # type: ignore[misc]
 
         if on_line:
             on_line(
