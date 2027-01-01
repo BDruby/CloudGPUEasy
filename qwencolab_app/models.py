@@ -1,4 +1,4 @@
-"""Curated Qwen4 (35B-A3B MoE) & legacy Qwen3.6/3.8 uncensored GGUF models, GPU profiles, and llama.cpp resolver."""
+"""Curated Muse-Glimmer-1.5 & Qwen4 (35B-A3B MoE) GGUF models, GPU profiles, and llama.cpp resolver."""
 
 from __future__ import annotations
 
@@ -256,7 +256,7 @@ MODEL_PRESETS: List[ModelPreset] = [
         min_vram_gb=24,
         recommended_for=("NvidiaTeslaT4", "L40S", "A100", "A100-40GB", "G4", "H100"),
         badge="Qwen4 官方原版",
-        notes="【常规安全·千万下载官方版】Unsloth Dynamic v3.1 量化 + 内置 MTP，纯写代码最高精度（保留常规安全限制）",
+        notes="【常规安全·千万下载官方版】Unsloth Dynamic v3.5 量化（2026-12-28 更新） + 内置 MTP，纯写代码最高精度（保留常规安全限制）",
         has_mtp=True,
         is_qwen4=True,
         speed_hint_t4="🚀 70-110 t/s",
@@ -316,23 +316,6 @@ MODEL_PRESETS: List[ModelPreset] = [
         speed_hint_fast_gpu="🚀 140-200 t/s",
     ),
     ModelPreset(
-        key="qwen4-openunc-q4km",
-        name="Qwen4-35B-A3B 无审查单文件 (OpenUncensored Q4_K_M)",
-        repo_id="OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF",
-        filename="Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf",
-        quant="Q4_K_M",
-        size_gb=33.53,
-        vram_weight_gb=22.00,
-        min_vram_gb=24,
-        recommended_for=("NvidiaTeslaT4", "L40S", "A100", "A100-40GB", "G4", "H100"),
-        badge="Qwen4 单文件稳健",
-        notes="【无审查·243万下载单文件】与 ggml-org 官方同配方 imatrix 校准（无内置 MTP 头，作为稳健备选）",
-        has_mtp=False,
-        is_qwen4=True,
-        speed_hint_t4="🚀 55-80 t/s",
-        speed_hint_fast_gpu="🚀 120-160 t/s",
-    ),
-    ModelPreset(
         key="qwen4-heretic-iq3m",
         name="Qwen4-35B-A3B Heretic 无审查轻显存 (IQ3_M · 25.8G 单文件)",
         repo_id="synthetic0x/Qwen4-35B-A3B-Heretic-GGUF",
@@ -349,37 +332,7 @@ MODEL_PRESETS: List[ModelPreset] = [
         speed_hint_t4="🚀 60-85 t/s",
         speed_hint_fast_gpu="🚀 130-170 t/s",
     ),
-    # --- Legacy Qwen3.6 / Qwen3.8 fallbacks ---
-    ModelPreset(
-        key="qwen36-35b-a3b-heretic-q4km",
-        name="[旧代备选] Qwen3.6-35B-A3B 无审查 + 原生 MTP (Q4_K_M)",
-        repo_id="llmfan46/Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-GGUF",
-        filename="Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-Q4_K_M.gguf",
-        quant="Q4_K_M+MTP",
-        size_gb=20.28,
-        min_vram_gb=24,
-        recommended_for=(),
-        badge="旧代 3.6 省盘备选",
-        notes="【仅 20.3G 不带 PLE 查表】磁盘占用比 Qwen4 少 12G，适合在 Kaggle Hub 同时缓存多个模型时备选",
-        has_mtp=True,
-        speed_hint_t4="🚀 80-110 t/s",
-        speed_hint_fast_gpu="🚀 150+ t/s",
-    ),
-    ModelPreset(
-        key="rvn-q4km-mtp",
-        name="[旧代备选] Qwen3.8-27B RVN 无审查 + MTP (Q4_K_M · 稠密 27B)",
-        repo_id="0bserverx/Qwen3.8-27B-Heretic-Abliterated-Uncensored-GGUF",
-        filename="RVN-Q4_K_M-multilingual-mtp.gguf",
-        quant="Q4_K_M+MTP",
-        size_gb=17.00,
-        min_vram_gb=22,
-        recommended_for=(),
-        badge="旧代 3.8 稠密备选",
-        notes="【稠密 27B】纯学术题 (GPQA) 略高于 Qwen4，但代码/Agent 能力与速度均已被 Qwen4-35B-A3B 全面超越",
-        has_mtp=True,
-        speed_hint_t4="⚡ 18-25 t/s",
-        speed_hint_fast_gpu="🚀 100-140 t/s",
-    ),
+    # --- 16GB single-card fallback (only uncensored preset that fits a lone T4) ---
     ModelPreset(
         key="rvn-iq3m",
         name="[免费单卡 T4 专享] Qwen3.8-27B RVN 无审查 (IQ3_M · 12.6G)",
